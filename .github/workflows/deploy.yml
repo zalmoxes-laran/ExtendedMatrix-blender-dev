@@ -1,0 +1,76 @@
+name: Build dev extension repository
+
+# The DEV channel of the Extended Matrix Blender repository, on its own host
+# (dev.blender.extendedmatrix.org). Blender names a remote repository after
+# its host only, so the dev index served under blender.extendedmatrix.org/dev/
+# became «blender.extendedmatrix.org.001». The index is built by the same
+# script as the stable channel (zalmoxes-laran/ExtendedMatrix-blender-repo);
+# here only dev/index.json is published, at the root.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 */3 * * *'      # every three hours: pick up new dev releases
+  repository_dispatch:
+    types: [tool-released]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the index builder
+        uses: actions/checkout@v5
+        with:
+          repository: zalmoxes-laran/ExtendedMatrix-blender-repo
+          path: builder
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Build the channels, keep the dev one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 builder/scripts/build_repo.py --config builder/repo_config.json --out all
+          mkdir -p site
+          cp all/dev/index.json site/index.json
+          cat > site/index.html <<'HTML'
+          <!doctype html><meta charset="utf-8"><title>Extended Matrix · Blender dev channel</title>
+          <p>Dev channel of the Extended Matrix Blender extension repository.
+          In Blender: Preferences ▸ Get Extensions ▸ Repositories ▸ + ▸ Add Remote Repository, then paste
+          <code>https://dev.blender.extendedmatrix.org/index.json</code>.
+          Stable channel: <a href="https://blender.extendedmatrix.org/index.json">blender.extendedmatrix.org</a>.</p>
+          HTML
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
+
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Keep the scheduled workflow enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/deploy.yml/enable"
